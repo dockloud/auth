@@ -3,11 +3,11 @@ package main
 import (
 	"log"
 	"net"
-	"os"
 
 	myserver "github.com/dockloud/auth/internal/delivery/grpc"
 	serviceauth "github.com/dockloud/auth/internal/delivery/grpc/auth"
 	"github.com/dockloud/auth/internal/infrastructure/cache/redis"
+	"github.com/dockloud/auth/internal/infrastructure/config"
 	"github.com/dockloud/auth/internal/infrastructure/database/postgres"
 	"github.com/dockloud/auth/internal/infrastructure/user"
 	"github.com/dockloud/auth/internal/usecase/auth"
@@ -18,29 +18,39 @@ import (
 )
 
 func main() {
-	db, err := postgres.NewDB(os.Getenv("DATABASE_URL"))
+	conf, err := config.LoadMergedConfig()
 	if err != nil {
-		log.Fatalf("failed to connect to database: %s", err)
+		log.Fatal("failed to get config")
 	}
 
-	cache, err := redis.NewCache(os.Getenv("CACHE_URL"))
+	db, err := postgres.NewDB(conf.Database.URL)
 	if err != nil {
-		log.Fatalf("failed to connect to cache: %s", err)
+		log.Fatalf("failed to connect to database: %v", err)
+	}
+
+	cache, err := redis.NewCache(conf.Redis.URL)
+	if err != nil {
+		log.Fatalf("failed to connect to cache: %v", err)
 	}
 
 	repo := user.NewRepository(db, cache)
-	service := auth.NewService(repo)
+	service := auth.NewService(repo, conf.JWT.UserAuthSecret, conf.ID)
 
-	listener, err := net.Listen("tcp", ":50150")
+	listener, err := net.Listen("tcp", conf.Port)
 	if err != nil {
 		log.Fatalf("failed to listen: %v", err)
 	}
 
+	gwayConf, ok := conf.Dependencies["dockloud-gateway"]
+	if !ok {
+		log.Fatalf("failed to load dependencies")
+	}
+
 	keyring := serviceauth.Keyring{
-		"dck-gateway-v1": {
-			ID:      "dck-gateway-v1",
-			Service: "dockloud-gateway",
-			Secret:  []byte(os.Getenv("GATEWAY_SERVICE_KEY")),
+		gwayConf.ID: {
+			ID:      gwayConf.ID,
+			Service: gwayConf.Name,
+			Secret:  conf.JWT.GatewaySecret,
 		},
 	}
 	interceptor, err := serviceauth.NewKeyringInterceptor(keyring)

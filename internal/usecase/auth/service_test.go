@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -38,6 +39,8 @@ func (nilStrPtrMatcher) String() string { return "nil *string" }
 
 func newTestService(t *testing.T, setup func(m *mocks.MockRepository)) *Service {
 	t.Helper()
+	secret := []byte(testJWTKey)
+	issuer := "dockloud-auth"
 
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
@@ -46,7 +49,7 @@ func newTestService(t *testing.T, setup func(m *mocks.MockRepository)) *Service 
 	if setup != nil {
 		setup(repo)
 	}
-	return NewService(repo)
+	return NewService(repo, secret, issuer)
 }
 
 func assertError(t *testing.T, got, want error) {
@@ -112,7 +115,7 @@ func TestService_Register(t *testing.T) {
 					Search(gomock.Any(), nilStrPtrMatcher{}, gomock.Eq(strPtr("alice")), gomock.Eq(strPtr("alice@example.com"))).
 					Return(&user.SearchResult{}, nil)
 				m.EXPECT().
-					Create(gomock.Any(), "alice", hashPassword("password123"), "alice@example.com").
+					Create(gomock.Any(), "alice", hashPassword("password123", []byte(os.Getenv("JWT_AUTH_KEY"))), "alice@example.com").
 					Return(created, nil)
 			},
 			want: &RegisterOutput{UID: "uid-1", Username: "alice", Email: "alice@example.com"},
@@ -229,7 +232,7 @@ func TestService_Login(t *testing.T) {
 			input: valid,
 			setup: func(m *mocks.MockRepository) {
 				m.EXPECT().
-					Authenticate(gomock.Any(), "alice@example.com", hashPassword("password123")).
+					Authenticate(gomock.Any(), "alice@example.com", hashPassword("password123", []byte(os.Getenv("JWT_AUTH_KEY")))).
 					Return(authenticated, nil)
 			},
 			check: func(t *testing.T, got *LoginOutput) {

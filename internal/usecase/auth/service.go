@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"os"
 	"time"
 
 	"github.com/dockloud/auth/internal/domain/user"
@@ -24,6 +23,8 @@ type Repository interface {
 
 type Service struct {
 	repository Repository
+	secret     []byte
+	issuer     string
 }
 
 var (
@@ -32,12 +33,15 @@ var (
 	ErrUserNotFound  = errors.New("auth not found")
 )
 
-func NewService(repository Repository) *Service {
-	return &Service{repository: repository}
+func NewService(repository Repository, secret []byte, issuer string) *Service {
+	return &Service{
+		repository: repository,
+		secret:     secret,
+		issuer:     issuer,
+	}
 }
 
-func hashPassword(password string) string {
-	secret := []byte(os.Getenv("JWT_AUTH_KEY"))
+func hashPassword(password string, secret []byte) string {
 	passwordBytes := []byte(password)
 
 	h := hmac.New(sha256.New, secret)
@@ -48,15 +52,13 @@ func hashPassword(password string) string {
 	return signatureHex
 }
 
-func generateJWTToken(uid string) (*LoginOutput, error) {
-	secret := []byte(os.Getenv("JWT_AUTH_KEY"))
+func generateJWTToken(uid, issuer string, secret []byte) (*LoginOutput, error) {
 	created := time.Now()
 	expires := created.Add(time.Hour * 2)
-	issue := "dockloud-auth"
 
 	claims := jwt.MapClaims{
 		"sub": uid,            // идентификатор
-		"iss": issue,          // кем выдан
+		"iss": issuer,         // кем выдан
 		"iat": created.Unix(), // когда выдан
 		"exp": expires.Unix(), // когда истекает
 	}
@@ -97,7 +99,8 @@ func (s *Service) Register(ctx context.Context, input *RegisterInput) (*Register
 		return nil, ErrEmailTaken
 	}
 
-	u, err := s.repository.Create(ctx, input.Username, hashPassword(input.Password), input.Email)
+	password := hashPassword(input.Password, s.secret)
+	u, err := s.repository.Create(ctx, input.Username, password, input.Email)
 	if err != nil {
 		return nil, err
 	}
@@ -114,12 +117,13 @@ func (s *Service) Login(ctx context.Context, input *LoginInput) (*LoginOutput, e
 		return nil, err
 	}
 
-	u, err := s.repository.Authenticate(ctx, input.Email, hashPassword(input.Password))
+	password := hashPassword(input.Password, s.secret)
+	u, err := s.repository.Authenticate(ctx, input.Email, password)
 	if err != nil {
 		return nil, err
 	}
 
-	output, err := generateJWTToken(u.UID)
+	output, err := generateJWTToken(u.UID, s.issuer, s.secret)
 	if err != nil {
 		return nil, err
 	}
